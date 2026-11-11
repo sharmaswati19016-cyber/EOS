@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Eos",
+  "version": "0.1.0",
+  "description": "End of Session. Leave the seat as you found it.",
+  "action": {
+    "default_popup": "index.html",
+    "default_title": "Eos"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["storage"]
+}
