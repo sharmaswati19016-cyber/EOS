@@ -3,8 +3,10 @@ import './eos.css'
 import { scanLogins } from './scan'
 import { loadSettings, saveSettings, type Profile } from './storage'
 import { runCleanup, CLEANUP_IMPLEMENTED } from './cleanup'
+import { logCleanup, flushQueue } from './logging'
+import Welcome from './Welcome'
 
-type Screen = 'loading' | 'home' | 'confirm' | 'cleaning' | 'receipt' | 'settings'
+type Screen = 'loading' | 'welcome' | 'info' | 'home' | 'confirm' | 'cleaning' | 'receipt' | 'settings'
 
 const PROFILES: { id: Profile; name: string; blurb: string }[] = [
   { id: 'home', name: 'Home', blurb: 'Gentle. Logins only, keeps your history.' },
@@ -38,6 +40,7 @@ function nowHHMM() {
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('loading')
+  const [setupDone, setSetupDone] = useState(false)
   const [profile, setProfile] = useState<Profile>('lab')
   const [room, setRoom] = useState('')
   const [draftProfile, setDraftProfile] = useState<Profile>('lab')
@@ -60,8 +63,15 @@ export default function App() {
   }
 
   useEffect(() => {
-    loadSettings().then((s) => {
-      if (s) {
+    void flushQueue()
+    Promise.all([
+      loadSettings(),
+      chrome.storage.local.get('setupDone'),
+    ]).then(([s, flag]) => {
+      const isDone = Boolean(flag.setupDone)
+      setSetupDone(isDone)
+
+      if (s && isDone) {
         setProfile(s.profile)
         setRoom(s.room)
         setDraftProfile(s.profile)
@@ -69,8 +79,14 @@ export default function App() {
         setScreen('home')
         rescan()
       } else {
-        // First run: Install -> Settings -> Home
-        setScreen('settings')
+        if (s) {
+          setProfile(s.profile)
+          setRoom(s.room)
+          setDraftProfile(s.profile)
+          setDraftRoom(s.room)
+        }
+        // First run: Welcome -> Settings -> Home
+        setScreen('welcome')
       }
     })
   }, [])
@@ -79,6 +95,8 @@ export default function App() {
     setError('')
     try {
       await saveSettings({ profile: draftProfile, room: draftRoom })
+      await chrome.storage.local.set({ setupDone: true })
+      setSetupDone(true)
       setProfile(draftProfile)
       setRoom(draftRoom.trim().slice(0, 30))
       setScreen('home')
@@ -96,8 +114,15 @@ export default function App() {
       setCleared(result.loginsCleared)
       setTime(nowHHMM())
       setScreen('receipt')
+      void logCleanup({
+        room,
+        profile,
+        result: 'pass',
+        logins_cleared: result.loginsCleared,
+      })
     } catch {
-      setError('Cleanup failed. Nothing was recorded. Try again.')
+      void logCleanup({ room, profile, result: 'fail', logins_cleared: 0 })
+      setError('Cleanup failed. Try again.')
       setScreen('confirm')
     }
   }
@@ -110,6 +135,16 @@ export default function App() {
 
   if (screen === 'loading') {
     return <main className="p"><p className="m">Loading…</p></main>
+  }
+
+  /* 0. Welcome (First run) */
+  if (screen === 'welcome') {
+    return <Welcome mode="first" onContinue={() => setScreen('settings')} />
+  }
+
+  /* 0b. What is Eos? (Info modal from Home) */
+  if (screen === 'info') {
+    return <Welcome mode="info" onContinue={() => setScreen('home')} />
   }
 
   /* 4. Settings */
@@ -145,9 +180,9 @@ export default function App() {
         {error && <div className="warn" role="alert">{error}</div>}
         <div className="push stack">
           <button type="button" className="btn main" onClick={onSaveSettings}>
-            Save settings
+            {setupDone ? 'Save settings' : 'Save and continue'}
           </button>
-          {room !== '' || sites !== null ? (
+          {setupDone ? (
             <button type="button" className="btn" onClick={() => setScreen('home')}>
               Cancel
             </button>
@@ -254,7 +289,6 @@ export default function App() {
         </div>
         <span className="chip">{profileLabel}</span>
       </div>
-      <div className="tag">Leave the seat as you found it.</div>
       <div className="m" style={{ marginTop: 4 }}>
         Likely logged in · {count === null ? '…' : count}
       </div>
@@ -270,17 +304,26 @@ export default function App() {
         <button type="button" className="btn main" onClick={() => setScreen('confirm')}>
           End session
         </button>
-        <button
-          type="button"
-          className="link"
-          onClick={() => {
-            setDraftProfile(profile)
-            setDraftRoom(room)
-            setScreen('settings')
-          }}
-        >
-          Settings
-        </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="link"
+            onClick={() => setScreen('info')}
+          >
+            What is Eos?
+          </button>
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setDraftProfile(profile)
+              setDraftRoom(room)
+              setScreen('settings')
+            }}
+          >
+            Settings
+          </button>
+        </div>
       </div>
     </main>
   )
